@@ -268,6 +268,10 @@ void matmul_backward(float* dinp, float* dweight, float* dbias,
     }
 }
 
+// optional Apple Silicon fast paths (make NEON=1 / ACCELERATE=1), see NEON.md
+// with neither switch set this include adds nothing and the functions above are used
+#include "llmc/matmul_cpu.h"
+
 void attention_forward(float* out, float* preatt, float* att,
                        float* inp,
                        int B, int T, int C, int NH) {
@@ -1160,15 +1164,29 @@ int main() {
         }
 
         // do a training step
+#ifdef LLMC_MATMUL_PROFILE
+        matmul_prof_fwd_ms = 0.0; matmul_prof_bwd_ms = 0.0;
+#endif
         clock_gettime(CLOCK_MONOTONIC, &start);
         dataloader_next_batch(&train_loader);
         gpt2_forward(&model, train_loader.inputs, train_loader.targets, B, T);
         gpt2_zero_grad(&model);
         gpt2_backward(&model);
+#ifdef LLMC_MATMUL_PROFILE
+        double update_t0 = matmul_prof_now_ms();
+#endif
         gpt2_update(&model, 1e-4f, 0.9f, 0.999f, 1e-8f, 0.0f, step+1);
+#ifdef LLMC_MATMUL_PROFILE
+        double update_ms = matmul_prof_now_ms() - update_t0;
+#endif
         clock_gettime(CLOCK_MONOTONIC, &end);
         double time_elapsed_s = (end.tv_sec - start.tv_sec) + (end.tv_nsec - start.tv_nsec) / 1e9;
         printf("step %d: train loss %f (took %f ms)\n", step, model.mean_loss, time_elapsed_s * 1000);
+#ifdef LLMC_MATMUL_PROFILE
+        printf("  profile step %d: matmul_fwd %.3f ms, matmul_bwd %.3f ms, adamw %.3f ms, rest %.3f ms\n", step,
+               matmul_prof_fwd_ms, matmul_prof_bwd_ms, update_ms,
+               time_elapsed_s * 1000 - matmul_prof_fwd_ms - matmul_prof_bwd_ms - update_ms);
+#endif
     }
 
     // free

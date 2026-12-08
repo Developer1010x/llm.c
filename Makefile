@@ -194,6 +194,23 @@ else
   endif
 endif
 
+# Apple Silicon fork: optional fast CPU matmuls for train_gpt2 / test_gpt2 (see NEON.md)
+# make train_gpt2 NEON=1        packed NEON SGEMM (llmc/matmul_cpu.h)
+# make train_gpt2 ACCELERATE=1  Apple Accelerate cblas_sgemm, the reference ceiling
+# add PROFILE=1 to print per-step time in matmul forward/backward, AdamW and the rest
+ifeq ($(NEON), 1)
+  CFLAGS += -DLLMC_NEON
+  $(info → NEON matmuls enabled)
+endif
+ifeq ($(ACCELERATE), 1)
+  CFLAGS += -DLLMC_ACCELERATE -DACCELERATE_NEW_LAPACK
+  LDLIBS += -framework Accelerate
+  $(info → Accelerate matmuls enabled)
+endif
+ifeq ($(PROFILE), 1)
+  CFLAGS += -DLLMC_MATMUL_PROFILE
+endif
+
 # Check if NCCL is available, include if so, for multi-GPU training
 ifeq ($(NO_MULTI_GPU), 1)
   $(info → Multi-GPU (NCCL) is manually disabled)
@@ -244,7 +261,7 @@ else
 endif
 
 # PHONY means these targets will always be executed
-.PHONY: all train_gpt2 test_gpt2 train_gpt2cu test_gpt2cu train_gpt2fp32cu test_gpt2fp32cu profile_gpt2cu
+.PHONY: all train_gpt2 test_gpt2 test_matmul_cpu train_gpt2cu test_gpt2cu train_gpt2fp32cu test_gpt2fp32cu profile_gpt2cu
 
 # Add targets
 TARGETS = train_gpt2 test_gpt2
@@ -265,6 +282,9 @@ train_gpt2: train_gpt2.c
 	$(CC) $(CFLAGS) $(INCLUDES) $(LDFLAGS) $^ $(LDLIBS) $(OUTPUT_FILE)
 
 test_gpt2: test_gpt2.c
+	$(CC) $(CFLAGS) $(INCLUDES) $(LDFLAGS) $^ $(LDLIBS) $(OUTPUT_FILE)
+
+test_matmul_cpu: dev/test/test_matmul_cpu.c
 	$(CC) $(CFLAGS) $(INCLUDES) $(LDFLAGS) $^ $(LDLIBS) $(OUTPUT_FILE)
 
 $(NVCC_CUDNN): llmc/cudnn_att.cpp
